@@ -64,6 +64,18 @@ streamlit run app.py
 
 Tested with Python 3.13 and Streamlit 1.67.
 
+## Tests
+
+The calculation code lives in `filter_design.py` so it can be tested without
+Streamlit. The tests check that the Sallen-Key sections multiply back to the same
+response as scipy's filter (low-pass and high-pass, Butterworth / Chebyshev I /
+Bessel, several orders), and that equal-component stages give Q = 1/(3 − K).
+
+```bash
+pip install pytest
+python -m pytest
+```
+
 ## Limitations / to do
 
 - Elliptic and Chebyshev II filters have transmission zeros, so the app shows
