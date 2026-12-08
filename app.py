@@ -5,6 +5,8 @@ from scipy import signal
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from filter_design import fmt, get_sections, get_biquad_sections, sallen_key_w0_q
+
 st.set_page_config(page_title="Active Filter Designer", layout="wide")
 st.title("Active Filter Designer")
 st.caption("Design an analogue filter, get component values, and check how much "
@@ -43,69 +45,6 @@ with st.sidebar:
         ripple_pass = st.slider("Passband Ripple (dB)", 0.1, 3.0, 0.5, step=0.1)
     if approx in ["Chebyshev II", "Elliptic"]:
         ripple_stop = st.slider("Stopband Attenuation (dB)", 20.0, 80.0, 40.0, step=1.0)
-
-
-def fmt(val, unit):
-    """Format a value with an SI prefix, e.g. 1.5e-8 F -> '15.000 nF'."""
-    for factor, prefix in [(1e12, "T"), (1e9, "G"), (1e6, "M"), (1e3, "k"),
-                           (1, ""), (1e-3, "m"), (1e-6, "μ"), (1e-9, "n"), (1e-12, "p")]:
-        if abs(val) >= factor:
-            return f"{val/factor:.3f} {prefix}{unit}"
-    return f"{val:.3e} {unit}"
-
-
-def pair_poles(poles):
-    """Group poles into 1st-order (real) and 2nd-order (conjugate pair) sections."""
-    done = [False] * len(poles)
-    secs = []
-    for i, pi in enumerate(poles):
-        if done[i]:
-            continue
-        if abs(pi.imag) < abs(pi) * 1e-6:
-            done[i] = True
-            secs.append({"order": 1, "omega0": abs(pi.real)})
-            continue
-        for j in range(i + 1, len(poles)):
-            pj = poles[j]
-            if (not done[j]
-                    and abs(pj.real - pi.real) < abs(pi) * 1e-5
-                    and abs(abs(pj.imag) - abs(pi.imag)) < abs(pi) * 1e-5):
-                done[i] = done[j] = True
-                omega0 = abs(pi)
-                secs.append({"order": 2, "omega0": omega0, "Q": omega0 / (-2.0 * pi.real)})
-                break
-    return secs
-
-
-def get_sections(approx, order, fc, ripple_pass):
-    """Sections for an all-pole LP prototype scaled to fc (used for Sallen-Key)."""
-    if approx == "Butterworth":
-        _, p, _ = signal.buttap(order)
-    elif approx == "Chebyshev I":
-        _, p, _ = signal.cheb1ap(order, ripple_pass)
-    else:  # Bessel
-        _, p, _ = signal.besselap(order, norm='phase')
-    return pair_poles(p * 2 * np.pi * fc)
-
-
-def get_biquad_sections(b, a):
-    _, p, _ = signal.tf2zpk(b, a)
-    return pair_poles(p)
-
-
-def sallen_key_w0_q(R1, R2, C1, C2, K, highpass=False):
-    """w0 and Q of a Sallen-Key stage from actual component values.
-
-    Needed for the Monte Carlo: with unequal (toleranced) parts the
-    simple equal-component formula K = 3 - 1/Q no longer holds.
-    """
-    w0 = 1.0 / np.sqrt(R1 * R2 * C1 * C2)
-    root = np.sqrt(R1 * R2 * C1 * C2)
-    if highpass:
-        inv_q = (R1 * C1 + R1 * C2 + R2 * C2 * (1 - K)) / root
-    else:
-        inv_q = (R1 * C1 * (1 - K) + C2 * (R1 + R2)) / root
-    return w0, 1.0 / inv_q
 
 
 btype = {"Low-pass": "low", "High-pass": "high",
@@ -183,7 +122,8 @@ try:
         st.subheader("Sallen-Key Component Values")
         st.caption("Equal-component design (R₁=R₂=R, C₁=C₂=C). Gain K sets the Q of each 2nd-order section.")
         topology = "Low-Pass" if filter_type == "Low-pass" else "High-Pass"
-        sections = get_sections(approx, order, fc, ripple_pass)
+        sections = get_sections(approx, order, fc, ripple_pass,
+                                highpass=filter_type == "High-pass")
 
         for i, sec in enumerate(sections):
             lbl = (f"Section {i+1}: {'1st' if sec['order'] == 1 else '2nd'} order "
@@ -329,7 +269,7 @@ try:
             tol = tol_pct / 100
             hp = filter_type == "High-pass"
 
-            sections_mc = get_sections(approx, order, fc, ripple_pass)
+            sections_mc = get_sections(approx, order, fc, ripple_pass, highpass=hp)
             f_mc = np.logspace(np.log10(max(fc / 10, 0.1)), np.log10(fc * 10), 800)  # zoom in on the corner
             rng = np.random.default_rng(42)  # fixed seed so results don't jump on every rerun
             mc_mag = np.zeros((n_runs, len(f_mc)))
